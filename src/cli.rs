@@ -1,4 +1,5 @@
 use std::fmt::{self, Display};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -94,6 +95,22 @@ pub struct Cli {
     #[arg(short, long, value_name = "EPSILON", default_value = "1e-5")]
     pub epsilon: f64,
 
+    /// Also optimise branch lengths on the input tree topology
+    #[arg(
+        long = "optimise-branch-lengths",
+        visible_alias = "blen-opt",
+        default_value_t = false
+    )]
+    pub optimise_branch_lengths: bool,
+
+    /// Maximum number of alternating model-parameter / branch-length rounds
+    #[arg(
+        long = "max-iterations",
+        value_name = "MAX_ITERATIONS",
+        default_value = "10"
+    )]
+    pub max_iterations: NonZeroUsize,
+
     /// PRNG seed
     #[arg(long = "seed", value_name = "PRNG_SEED")]
     pub prng_seed: Option<u64>,
@@ -119,6 +136,7 @@ pub struct Config {
     pub out_fldr: PathBuf,
     pub out_logl: PathBuf,
     pub out_params: PathBuf,
+    pub out_tree: PathBuf,
     #[allow(dead_code)]
     pub run_id: String,
     pub seq_file: PathBuf,
@@ -128,6 +146,9 @@ pub struct Config {
     // pub freqs: Vec<f64>,
     pub freq_opt: FrequencyOptimisation,
     pub gap_handling: GapHandling,
+    pub epsilon: f64,
+    pub optimise_branch_lengths: bool,
+    pub max_iterations: NonZeroUsize,
     pub stop_condition: StopCondition,
     pub prng_seed: Option<u64>,
     #[allow(dead_code)]
@@ -160,12 +181,14 @@ impl Config {
 
         let out_logl = out_fldr.join(format!("{run_id}_logl.out"));
         let out_params = out_fldr.join(format!("{run_id}_params.json"));
+        let out_tree = out_fldr.join(format!("{run_id}_tree.nwk"));
 
         Ok(Config {
             timestamp,
             out_fldr,
             out_logl,
             out_params,
+            out_tree,
             run_id,
             seq_file: cli.seq_file,
             input_tree: cli.tree_file,
@@ -174,6 +197,9 @@ impl Config {
             // freqs: cli.freqs,
             freq_opt: cli.freq_opt,
             gap_handling: cli.gap_handling,
+            epsilon: cli.epsilon,
+            optimise_branch_lengths: cli.optimise_branch_lengths,
+            max_iterations: cli.max_iterations,
             stop_condition: StopCondition::epsilon(cli.epsilon),
             prng_seed: cli.prng_seed,
             log_level: cli.log_level,

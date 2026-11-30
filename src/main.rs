@@ -1,3 +1,4 @@
+use std::fmt::Display;
 use std::fs::File;
 use std::io::Write;
 
@@ -7,7 +8,7 @@ use log::info;
 use serde::Serialize;
 
 use phyne::likelihood::{ModelSearchCost, TreeSearchCost};
-use phyne::optimisers::ModelOptimiser;
+use phyne::optimisers::{BranchOptimiser, ModelOptimiser};
 use phyne::phylo_info::PhyloInfoBuilder;
 use phyne::pip_model::{PIPCostBuilder, PIPModel};
 use phyne::random::DefaultGenerator;
@@ -19,15 +20,66 @@ use phyne::tkf_model::{TKF91IndelModel, TKF92IndelModel, TKFCostBuilder, TKFInde
 mod cli;
 use crate::cli::{Cli, Config, GapHandling as Gap, SubstModelId};
 
+fn optimise_model<C>(cost: C, cfg: &Config) -> Result<C>
+where
+    C: ModelSearchCost + Display + Clone,
+{
+    Ok(
+        ModelOptimiser::with_stop_condition(cost, cfg.freq_opt, cfg.stop_condition)
+            .run()?
+            .cost,
+    )
+}
+
+fn optimise_model_and_branch_lengths<C>(mut cost: C, cfg: &Config) -> Result<C>
+where
+    C: ModelSearchCost + TreeSearchCost + Display + Clone,
+{
+    let mut curr_cost = ModelSearchCost::cost(&cost);
+    let mut delta = f64::INFINITY;
+    let mut iteration = 0;
+
+    while cfg.stop_condition.should_continue(iteration, delta) {
+        iteration += 1;
+        info!(
+            "Joint optimisation round {}/{}",
+            iteration,
+            cfg.max_iterations.get()
+        );
+
+        cost = optimise_model(cost, cfg)?;
+
+        cost = BranchOptimiser::with_stop_condition(cost, cfg.stop_condition)
+            .run()?
+            .cost;
+
+        let new_cost = ModelSearchCost::cost(&cost);
+        delta = new_cost - curr_cost;
+        curr_cost = new_cost;
+        info!("Round {iteration} finished: log-likelihood {curr_cost}, improvement {delta}");
+    }
+
+    Ok(cost)
+}
+
+fn optimise_cost<C>(cost: C, cfg: &Config) -> Result<C>
+where
+    C: ModelSearchCost + TreeSearchCost + Display + Clone,
+{
+    if cfg.optimise_branch_lengths {
+        optimise_model_and_branch_lengths(cost, cfg)
+    } else {
+        optimise_model(cost, cfg)
+    }
+}
+
 macro_rules! extract_result {
-    ($res:expr) => {{
-        let res = $res;
-        let cost = &res.cost;
+    ($cost:expr) => {{
+        let cost = $cost;
         let params: Vec<f64> = (0..cost.param_count()).map(|i| cost.param(i)).collect();
         let freqs = cost.freqs().clone();
         (
-            ModelSearchCost::cost(cost),
-            res.final_cost,
+            ModelSearchCost::cost(&cost),
             params,
             freqs,
             cost.tree().clone(),
@@ -52,82 +104,55 @@ macro_rules! run_model_search {
 }
 
 macro_rules! pip_optimisation {
-    ($model:ty, $cfg:expr, $info:expr) => {
-        ModelOptimiser::with_stop_condition(
-            PIPCostBuilder::new(PIPModel::<$model>::default(), $info).build()?,
-            $cfg.freq_opt,
-            $cfg.stop_condition,
-        )
-        .run()?
-    };
+    ($model:ty, $cfg:expr, $info:expr) => {{
+        let cost = PIPCostBuilder::new(PIPModel::<$model>::default(), $info).build()?;
+        optimise_cost(cost, $cfg)?
+    }};
 }
 
 macro_rules! tkf91_optimisation {
     ($model:ty, $cfg:expr, $info:expr) => {{
-        // let split = 2.min($cfg.params.len());
-        // let core = &$cfg.params[..split];
-        // let rest = &$cfg.params[split..];
-        ModelOptimiser::with_stop_condition(
-            TKFCostBuilder::new(
-                SubstModel::<$model>::default(),
-                TKF91IndelModel::default(),
-                $info,
-            )
-            .build()?,
-            $cfg.freq_opt,
-            $cfg.stop_condition,
+        let cost = TKFCostBuilder::new(
+            SubstModel::<$model>::default(),
+            TKF91IndelModel::default(),
+            $info,
         )
-        .run()?
+        .build()?;
+        optimise_cost(cost, $cfg)?
     }};
 }
 
 macro_rules! tkf92_optimisation {
     ($model:ty, $cfg:expr, $info:expr) => {{
-        ModelOptimiser::with_stop_condition(
-            TKFCostBuilder::new(
-                SubstModel::<$model>::default(),
-                TKF92IndelModel::default(),
-                $info,
-            )
-            .build()?,
-            $cfg.freq_opt,
-            $cfg.stop_condition,
+        let cost = TKFCostBuilder::new(
+            SubstModel::<$model>::default(),
+            TKF92IndelModel::default(),
+            $info,
         )
-        .run()?
+        .build()?;
+        optimise_cost(cost, $cfg)?
     }};
 }
 
 macro_rules! subst_optimisation {
-    ($model:ty, $cfg:expr, $info:expr) => {
-        ModelOptimiser::with_stop_condition(
-            SubstitutionCostBuilder::new(SubstModel::<$model>::default(), $info).build()?,
-            $cfg.freq_opt,
-            $cfg.stop_condition,
-        )
-        .run()?
-    };
+    ($model:ty, $cfg:expr, $info:expr) => {{
+        let cost = SubstitutionCostBuilder::new(SubstModel::<$model>::default(), $info).build()?;
+        optimise_cost(cost, $cfg)?
+    }};
 }
 
 macro_rules! tkf91_indel_optimisation {
-    ($cfg:expr, $info:expr) => {
-        ModelOptimiser::with_stop_condition(
-            TKFIndelCostBuilder::new(TKF91IndelModel::default(), $info).build(),
-            $cfg.freq_opt,
-            $cfg.stop_condition,
-        )
-        .run()?
-    };
+    ($cfg:expr, $info:expr) => {{
+        let cost = TKFIndelCostBuilder::new(TKF91IndelModel::default(), $info).build();
+        optimise_cost(cost, $cfg)?
+    }};
 }
 
 macro_rules! tkf92_indel_optimisation {
-    ($cfg:expr, $info:expr) => {
-        ModelOptimiser::with_stop_condition(
-            TKFIndelCostBuilder::new(TKF92IndelModel::default(), $info).build(),
-            $cfg.freq_opt,
-            $cfg.stop_condition,
-        )
-        .run()?
-    };
+    ($cfg:expr, $info:expr) => {{
+        let cost = TKFIndelCostBuilder::new(TKF92IndelModel::default(), $info).build();
+        optimise_cost(cost, $cfg)?
+    }};
 }
 
 fn main() -> Result<()> {
@@ -137,10 +162,18 @@ fn main() -> Result<()> {
     info!("Starting model parameter search on a fixed tree.");
     info!("Input sequences: {}", cfg.seq_file.display());
     info!("Input tree: {}", cfg.input_tree.display());
+    if cfg.optimise_branch_lengths {
+        info!(
+            "Branch-length optimisation enabled (max {} alternating rounds).",
+            cfg.max_iterations
+        );
+    } else {
+        info!("Branch-length optimisation disabled; optimising model parameters only.");
+    }
 
     let mut rng = DefaultGenerator::new(cfg.prng_seed.unwrap_or_else(|| cfg.timestamp.as_u64()));
 
-    let (log_likelihood, final_cost, params, freqs, _final_tree) = match cfg.gap_handling {
+    let (log_likelihood, params, freqs, final_tree) = match cfg.gap_handling {
         Gap::TKF91 | Gap::TKF92 => {
             let info = PhyloInfoBuilder::new(&cfg.seq_file)
                 .tree_file(Some(&cfg.input_tree))
@@ -182,27 +215,18 @@ fn main() -> Result<()> {
         }
     };
 
-    // TODO: since i am setting the params like ratio by multiplying and perhaps by setting it
-    // back to the start value if the cost has not increased it might yield small numerical
-    // differences
-    assert!(
-        (log_likelihood - final_cost).abs() < 1e-10,
-        "log_likelihood and final_cost differ too much: log_likelihood = {}, final_cost = {}, diff = {}",
-        log_likelihood,
-        final_cost,
-        (log_likelihood - final_cost).abs()
-    );
-
     info!("Optimization complete.");
     info!("Final log-likelihood: {}", log_likelihood);
-    // info!("Saving optimized tree to {}", cfg.out_tree.display());
 
-    // write_newick_to_file(std::slice::from_ref(&final_tree), &cfg.out_tree)
-    //     .context("Failed to write optimized tree to file")?;
+    if cfg.optimise_branch_lengths {
+        let newick = format!("{}\n", final_tree.to_newick());
+        std::fs::write(&cfg.out_tree, newick).context("Failed to write optimised tree")?;
+        info!("Saved optimised tree to {}", cfg.out_tree.display());
+    }
 
     let mut out_logl =
         File::create(&cfg.out_logl).context("Failed to create log-likelihood file")?;
-    writeln!(out_logl, "{}", final_cost).context("Failed to write log-likelihood to file")?;
+    writeln!(out_logl, "{}", log_likelihood).context("Failed to write log-likelihood to file")?;
 
     #[derive(Serialize)]
     struct ParamsOutput {
