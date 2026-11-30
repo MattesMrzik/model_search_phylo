@@ -41,11 +41,7 @@ where
 
     while cfg.stop_condition.should_continue(iteration, delta) {
         iteration += 1;
-        info!(
-            "Joint optimisation round {}/{}",
-            iteration,
-            cfg.max_iterations.get()
-        );
+        info!("Joint optimisation round {iteration}");
 
         cost = optimise_model(cost, cfg)?;
 
@@ -164,8 +160,8 @@ fn main() -> Result<()> {
     info!("Input tree: {}", cfg.input_tree.display());
     if cfg.optimise_branch_lengths {
         info!(
-            "Branch-length optimisation enabled (max {} alternating rounds).",
-            cfg.max_iterations
+            "Branch-length optimisation enabled (stopping condition: {}).",
+            cfg.stop_condition
         );
     } else {
         info!("Branch-length optimisation disabled; optimising model parameters only.");

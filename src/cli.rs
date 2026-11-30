@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use ftail::Ftail;
-use log::LevelFilter;
+use log::{warn, LevelFilter};
 use ntimestamp::Timestamp;
 
 use phyne::evolutionary_models::FrequencyOptimisation;
@@ -103,13 +103,9 @@ pub struct Cli {
     )]
     pub optimise_branch_lengths: bool,
 
-    /// Maximum number of alternating model-parameter / branch-length rounds
-    #[arg(
-        long = "max-iterations",
-        value_name = "MAX_ITERATIONS",
-        default_value = "10"
-    )]
-    pub max_iterations: NonZeroUsize,
+    /// Maximum number of optimisation iterations
+    #[arg(long = "max-iterations", value_name = "MAX_ITERATIONS")]
+    pub max_iterations: Option<usize>,
 
     /// PRNG seed
     #[arg(long = "seed", value_name = "PRNG_SEED")]
@@ -146,9 +142,7 @@ pub struct Config {
     // pub freqs: Vec<f64>,
     pub freq_opt: FrequencyOptimisation,
     pub gap_handling: GapHandling,
-    pub epsilon: f64,
     pub optimise_branch_lengths: bool,
-    pub max_iterations: NonZeroUsize,
     pub stop_condition: StopCondition,
     pub prng_seed: Option<u64>,
     #[allow(dead_code)]
@@ -183,6 +177,17 @@ impl Config {
         let out_params = out_fldr.join(format!("{run_id}_params.json"));
         let out_tree = out_fldr.join(format!("{run_id}_tree.nwk"));
 
+        let stop_condition = if let Some(max_iters) = cli.max_iterations {
+            if max_iters == 0 {
+                warn!("Max iterations must be greater than 0, setting to 1 instead");
+                StopCondition::max_iter_epsilon(NonZeroUsize::new(1).unwrap(), cli.epsilon)
+            } else {
+                StopCondition::max_iter_epsilon(NonZeroUsize::new(max_iters).unwrap(), cli.epsilon)
+            }
+        } else {
+            StopCondition::epsilon(cli.epsilon)
+        };
+
         Ok(Config {
             timestamp,
             out_fldr,
@@ -197,10 +202,8 @@ impl Config {
             // freqs: cli.freqs,
             freq_opt: cli.freq_opt,
             gap_handling: cli.gap_handling,
-            epsilon: cli.epsilon,
             optimise_branch_lengths: cli.optimise_branch_lengths,
-            max_iterations: cli.max_iterations,
-            stop_condition: StopCondition::epsilon(cli.epsilon),
+            stop_condition,
             prng_seed: cli.prng_seed,
             log_level: cli.log_level,
         })
