@@ -6,7 +6,6 @@ use clap::Parser;
 use log::info;
 use serde::Serialize;
 
-use phyne::alphabets::{Alphabet, DNA_ALPHABET, PROTEIN_ALPHABET};
 use phyne::likelihood::{ModelSearchCost, TreeSearchCost};
 use phyne::optimisers::ModelOptimiser;
 use phyne::phylo_info::PhyloInfoBuilder;
@@ -139,29 +138,12 @@ fn main() -> Result<()> {
     info!("Input sequences: {}", cfg.seq_file.display());
     info!("Input tree: {}", cfg.input_tree.display());
 
-    let alphabet: &'static Alphabet = match cfg.model {
-        SubstModelId::JC69
-        | SubstModelId::K80
-        | SubstModelId::HKY
-        | SubstModelId::TN93
-        | SubstModelId::GTR
-        | SubstModelId::NONE => {
-            info!("Assuming DNA sequences");
-            &DNA_ALPHABET
-        }
-        SubstModelId::WAG | SubstModelId::HIVB | SubstModelId::BLOSUM => {
-            info!("Assuming protein sequences");
-            &PROTEIN_ALPHABET
-        }
-    };
-
     let mut rng = DefaultGenerator::new(cfg.prng_seed.unwrap_or_else(|| cfg.timestamp.as_u64()));
 
     let (log_likelihood, final_cost, params, freqs, _final_tree) = match cfg.gap_handling {
         Gap::TKF91 | Gap::TKF92 => {
             let info = PhyloInfoBuilder::new(&cfg.seq_file)
                 .tree_file(Some(&cfg.input_tree))
-                .alphabet(Some(alphabet))
                 .build_with_ancestors_w_rng(&mut rng)
                 .context("Failed to build PhyloInfo with ancestors for TKF model")?;
 
@@ -189,7 +171,6 @@ fn main() -> Result<()> {
             }
             let info = PhyloInfoBuilder::new(&cfg.seq_file)
                 .tree_file(Some(&cfg.input_tree))
-                .alphabet(Some(alphabet))
                 .build_w_rng(&mut rng)
                 .context("Failed to build PhyloInfo for PIP/Substitution model")?;
 
