@@ -15,10 +15,20 @@ use phyne::random::DefaultGenerator;
 use phyne::substitution_models::{
     dna_models::*, protein_models::*, SubstModel, SubstitutionCostBuilder,
 };
+use phyne::tkf_model::transducer::{InsertOnlyMachine, SeqLenPrior, Tkf92Params, ZeroPrior};
 use phyne::tkf_model::{TKF91IndelModel, TKF92IndelModel, TKFCostBuilder, TKFIndelCostBuilder};
+use phyne::transducer::{ComposedTransducer, TransducerCostBuilder, TransducerIndelCostBuilder};
 
 mod cli;
 use crate::cli::{Cli, Config, GapHandling as Gap, SubstModelId};
+
+/// TKF92 per-edge transducer: insertion-only pair machine, sequence-length root
+/// prior, and no edge parent prior.
+type Tkf92Transducer = ComposedTransducer<InsertOnlyMachine, SeqLenPrior, ZeroPrior, Tkf92Params>;
+
+fn tkf92_transducer() -> Tkf92Transducer {
+    ComposedTransducer::compose(InsertOnlyMachine, SeqLenPrior, ZeroPrior, &[])
+}
 
 fn optimise_model<C>(cost: C, cfg: &Config) -> Result<C>
 where
@@ -83,18 +93,38 @@ macro_rules! extract_result {
     }};
 }
 
+/// Like [`extract_result!`], but reports the atomic TKF92 parameters
+/// (`lambda`, `mu`, `r`) instead of the optimiser coordinates
+/// (`ratio`, `rate`, `r`).
+macro_rules! extract_transducer_result {
+    ($cost:expr) => {{
+        let cost = $cost;
+        let model_params = cost.model().params();
+        let params = vec![model_params.lambda(), model_params.mu(), model_params.r()];
+        let freqs = cost.freqs().clone();
+        (
+            ModelSearchCost::cost(&cost),
+            params,
+            freqs,
+            cost.tree().clone(),
+        )
+    }};
+}
+
 macro_rules! run_model_search {
-    ($macro:ident, $cfg:expr, $info:expr) => {
+    ($extract:ident, $macro:ident, $cfg:expr, $info:expr) => {
         match $cfg.model {
-            SubstModelId::JC69 => extract_result!($macro!(JC69, $cfg, $info)),
-            SubstModelId::K80 => extract_result!($macro!(K80, $cfg, $info)),
-            SubstModelId::HKY => extract_result!($macro!(HKY, $cfg, $info)),
-            SubstModelId::TN93 => extract_result!($macro!(TN93, $cfg, $info)),
-            SubstModelId::GTR => extract_result!($macro!(GTR, $cfg, $info)),
-            SubstModelId::WAG => extract_result!($macro!(WAG, $cfg, $info)),
-            SubstModelId::HIVB => extract_result!($macro!(HIVB, $cfg, $info)),
-            SubstModelId::BLOSUM => extract_result!($macro!(BLOSUM, $cfg, $info)),
-            SubstModelId::NONE => unreachable!("Model::NONE is only valid for TKF91/TKF92"),
+            SubstModelId::JC69 => $extract!($macro!(JC69, $cfg, $info)),
+            SubstModelId::K80 => $extract!($macro!(K80, $cfg, $info)),
+            SubstModelId::HKY => $extract!($macro!(HKY, $cfg, $info)),
+            SubstModelId::TN93 => $extract!($macro!(TN93, $cfg, $info)),
+            SubstModelId::GTR => $extract!($macro!(GTR, $cfg, $info)),
+            SubstModelId::WAG => $extract!($macro!(WAG, $cfg, $info)),
+            SubstModelId::HIVB => $extract!($macro!(HIVB, $cfg, $info)),
+            SubstModelId::BLOSUM => $extract!($macro!(BLOSUM, $cfg, $info)),
+            SubstModelId::NONE => {
+                unreachable!("Model::NONE is only valid for TKF91, TKF92 and the TKF92 transducer")
+            }
         }
     };
 }
@@ -130,6 +160,15 @@ macro_rules! tkf92_optimisation {
     }};
 }
 
+macro_rules! tkf_transducer_optimisation {
+    ($model:ty, $cfg:expr, $info:expr) => {{
+        let cost =
+            TransducerCostBuilder::new(tkf92_transducer(), SubstModel::<$model>::default(), $info)
+                .build()?;
+        optimise_cost(cost, $cfg)?
+    }};
+}
+
 macro_rules! subst_optimisation {
     ($model:ty, $cfg:expr, $info:expr) => {{
         let cost = SubstitutionCostBuilder::new(SubstModel::<$model>::default(), $info).build()?;
@@ -147,6 +186,13 @@ macro_rules! tkf91_indel_optimisation {
 macro_rules! tkf92_indel_optimisation {
     ($cfg:expr, $info:expr) => {{
         let cost = TKFIndelCostBuilder::new(TKF92IndelModel::default(), $info).build();
+        optimise_cost(cost, $cfg)?
+    }};
+}
+
+macro_rules! tkf_transducer_indel_optimisation {
+    ($cfg:expr, $info:expr) => {{
+        let cost = TransducerIndelCostBuilder::new(tkf92_transducer(), $info).build();
         optimise_cost(cost, $cfg)?
     }};
 }
@@ -170,7 +216,7 @@ fn main() -> Result<()> {
     let mut rng = DefaultGenerator::new(cfg.prng_seed.unwrap_or_else(|| cfg.timestamp.as_u64()));
 
     let (log_likelihood, params, freqs, final_tree) = match cfg.gap_handling {
-        Gap::TKF91 | Gap::TKF92 => {
+        Gap::TKF91 | Gap::TKF92 | Gap::TkfTransducer => {
             let info = PhyloInfoBuilder::new(&cfg.seq_file)
                 .tree_file(Some(&cfg.input_tree))
                 .build_with_ancestors_w_rng(&mut rng)
@@ -181,14 +227,29 @@ fn main() -> Result<()> {
                     if matches!(cfg.model, SubstModelId::NONE) {
                         extract_result!(tkf91_indel_optimisation!(&cfg, info.clone()))
                     } else {
-                        run_model_search!(tkf91_optimisation, &cfg, info.clone())
+                        run_model_search!(extract_result, tkf91_optimisation, &cfg, info.clone())
                     }
                 }
                 Gap::TKF92 => {
                     if matches!(cfg.model, SubstModelId::NONE) {
                         extract_result!(tkf92_indel_optimisation!(&cfg, info.clone()))
                     } else {
-                        run_model_search!(tkf92_optimisation, &cfg, info.clone())
+                        run_model_search!(extract_result, tkf92_optimisation, &cfg, info.clone())
+                    }
+                }
+                Gap::TkfTransducer => {
+                    if matches!(cfg.model, SubstModelId::NONE) {
+                        extract_transducer_result!(tkf_transducer_indel_optimisation!(
+                            &cfg,
+                            info.clone()
+                        ))
+                    } else {
+                        run_model_search!(
+                            extract_transducer_result,
+                            tkf_transducer_optimisation,
+                            &cfg,
+                            info.clone()
+                        )
                     }
                 }
                 _ => unreachable!(),
@@ -196,7 +257,9 @@ fn main() -> Result<()> {
         }
         Gap::PIP | Gap::Missing => {
             if matches!(cfg.model, SubstModelId::NONE) {
-                anyhow::bail!("Model::NONE is only compatible with TKF91 and TKF92");
+                anyhow::bail!(
+                    "Model::NONE is only compatible with TKF91, TKF92 and the TKF92 transducer"
+                );
             }
             let info = PhyloInfoBuilder::new(&cfg.seq_file)
                 .tree_file(Some(&cfg.input_tree))
@@ -204,8 +267,10 @@ fn main() -> Result<()> {
                 .context("Failed to build PhyloInfo for PIP/Substitution model")?;
 
             match cfg.gap_handling {
-                Gap::PIP => run_model_search!(pip_optimisation, &cfg, info.clone()),
-                Gap::Missing => run_model_search!(subst_optimisation, &cfg, info.clone()),
+                Gap::PIP => run_model_search!(extract_result, pip_optimisation, &cfg, info.clone()),
+                Gap::Missing => {
+                    run_model_search!(extract_result, subst_optimisation, &cfg, info.clone())
+                }
                 _ => unreachable!(),
             }
         }

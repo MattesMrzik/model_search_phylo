@@ -18,6 +18,10 @@ pub enum GapHandling {
     PIP,
     TKF91,
     TKF92,
+    /// TKF92 as a per-edge transducer cost (insertion-only pair machine,
+    /// sequence-length root prior, no edge parent prior).
+    #[value(name = "tkf_transducer", alias = "tkf-transducer")]
+    TkfTransducer,
     Missing,
 }
 

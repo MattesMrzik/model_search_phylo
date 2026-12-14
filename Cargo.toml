@@ -17,3 +17,7 @@ serde_json = "1.0"
 [[bin]]
 name = "model-search-phylo"
 path = "src/main.rs"
+
+# Build against the local phyne checkout that contains the transducer cost.
+[patch."https://github.com/acg-team/phyne.git"]
+phyne = { path = "/cfs/earth/scratch/mrzi/develop/phyne/phyne" }
