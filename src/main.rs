@@ -15,9 +15,7 @@ use phyne::random::DefaultGenerator;
 use phyne::substitution_models::{
     dna_models::*, protein_models::*, SubstModel, SubstitutionCostBuilder,
 };
-use phyne::tkf_model::transducer::{
-    AlifritzMachine, InsertOnlyMachine, SeqLenPrior, Tkf92Params, ZeroPrior,
-};
+use phyne::tkf_model::transducer::{AlifritzMachine, InsertOnlyMachine, SeqLenPrior, ZeroPrior};
 use phyne::tkf_model::{TKF91IndelModel, TKF92IndelModel, TKFCostBuilder, TKFIndelCostBuilder};
 use phyne::transducer::{ComposedTransducer, TransducerCostBuilder, TransducerIndelCostBuilder};
 
@@ -26,7 +24,7 @@ use crate::cli::{Cli, Config, GapHandling as Gap, SubstModelId};
 
 /// TKF92 per-edge transducer: insertion-only pair machine, sequence-length root
 /// prior, and no edge parent prior.
-type Tkf92Transducer = ComposedTransducer<InsertOnlyMachine, SeqLenPrior, ZeroPrior, Tkf92Params>;
+type Tkf92Transducer = ComposedTransducer<InsertOnlyMachine, SeqLenPrior, ZeroPrior>;
 
 fn tkf92_transducer() -> Tkf92Transducer {
     ComposedTransducer::compose(InsertOnlyMachine, SeqLenPrior, ZeroPrior, &[])
@@ -34,8 +32,7 @@ fn tkf92_transducer() -> Tkf92Transducer {
 
 /// Alifritz transducer: Alifritz edge machine with the sequence-length prior as
 /// both the root prior and the edge parent prior.
-type AlifritzTransducer =
-    ComposedTransducer<AlifritzMachine, SeqLenPrior, SeqLenPrior, Tkf92Params>;
+type AlifritzTransducer = ComposedTransducer<AlifritzMachine, SeqLenPrior, SeqLenPrior>;
 
 fn alifritz_transducer() -> AlifritzTransducer {
     ComposedTransducer::compose(AlifritzMachine, SeqLenPrior, SeqLenPrior, &[])
@@ -43,8 +40,7 @@ fn alifritz_transducer() -> AlifritzTransducer {
 
 /// TKF92 per-edge transducer without a root prior: insertion-only pair machine
 /// with zero root prior and zero edge parent prior.
-type NoRootPriorTkfTransducer =
-    ComposedTransducer<InsertOnlyMachine, ZeroPrior, ZeroPrior, Tkf92Params>;
+type NoRootPriorTkfTransducer = ComposedTransducer<InsertOnlyMachine, ZeroPrior, ZeroPrior>;
 
 fn no_root_prior_tkf_transducer() -> NoRootPriorTkfTransducer {
     ComposedTransducer::compose(InsertOnlyMachine, ZeroPrior, ZeroPrior, &[])
