@@ -22,6 +22,14 @@ pub enum GapHandling {
     /// sequence-length root prior, no edge parent prior).
     #[value(name = "tkf_transducer", alias = "tkf-transducer")]
     TkfTransducer,
+    /// Alifritz transducer (Alifritz edge machine, sequence-length root and
+    /// parent prior).
+    #[value(name = "alifritz")]
+    Alifritz,
+    /// TKF92 transducer without a root prior (insertion-only pair machine,
+    /// zero root prior, zero edge parent prior).
+    #[value(name = "no_root_prior_tkf", alias = "no-root-prior-tkf")]
+    NoRootPriorTkf,
     Missing,
 }
 
