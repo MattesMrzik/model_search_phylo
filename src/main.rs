@@ -17,7 +17,10 @@ use phyne::substitution_models::{
 };
 use phyne::tkf_model::transducer::{AlifritzMachine, InsertOnlyMachine, SeqLenPrior, ZeroPrior};
 use phyne::tkf_model::{TKF91IndelModel, TKF92IndelModel, TKFCostBuilder, TKFIndelCostBuilder};
-use phyne::transducer::{ComposedTransducer, TransducerCostBuilder, TransducerIndelCostBuilder};
+use phyne::transducer::h20::H20ZeroPrior;
+use phyne::transducer::{
+    ComposedTransducer, H20Machine, TransducerCostBuilder, TransducerIndelCostBuilder,
+};
 
 mod cli;
 use crate::cli::{Cli, Config, GapHandling as Gap, SubstModelId};
@@ -44,6 +47,14 @@ type NoRootPriorTkfTransducer = ComposedTransducer<InsertOnlyMachine, ZeroPrior,
 
 fn no_root_prior_tkf_transducer() -> NoRootPriorTkfTransducer {
     ComposedTransducer::compose(InsertOnlyMachine, ZeroPrior, ZeroPrior, &[])
+}
+
+/// H20 (Holmes 2020) general geometric indel model: three-state pair machine
+/// with zero root prior and zero edge parent prior.
+type H20Model = ComposedTransducer<H20Machine, H20ZeroPrior, H20ZeroPrior>;
+
+fn h20_model() -> H20Model {
+    ComposedTransducer::compose(H20Machine::default(), H20ZeroPrior, H20ZeroPrior, &[])
 }
 
 fn optimise_model<C>(cost: C, cfg: &Config) -> Result<C>
@@ -117,6 +128,28 @@ macro_rules! extract_transducer_result {
         let cost = $cost;
         let model_params = cost.model().params();
         let params = vec![model_params.lambda(), model_params.mu(), model_params.r()];
+        let freqs = cost.freqs().clone();
+        (
+            ModelSearchCost::cost(&cost),
+            params,
+            freqs,
+            cost.tree().clone(),
+        )
+    }};
+}
+
+/// Like [`extract_result!`], but reports the atomic H20 parameters
+/// (`lambda`, `mu`, `x`, `y`).
+macro_rules! extract_h20_result {
+    ($cost:expr) => {{
+        let cost = $cost;
+        let model_params = cost.model().params();
+        let params = vec![
+            model_params.lambda(),
+            model_params.mu(),
+            model_params.x(),
+            model_params.y(),
+        ];
         let freqs = cost.freqs().clone();
         (
             ModelSearchCost::cost(&cost),
@@ -202,6 +235,12 @@ macro_rules! no_root_prior_tkf_optimisation {
     }};
 }
 
+macro_rules! h20_optimisation {
+    ($model:ty, $cfg:expr, $info:expr) => {{
+        tkf_transducer_optimisation_with!(h20_model, $model, $cfg, $info)
+    }};
+}
+
 macro_rules! subst_optimisation {
     ($model:ty, $cfg:expr, $info:expr) => {{
         let cost = SubstitutionCostBuilder::new(SubstModel::<$model>::default(), $info).build()?;
@@ -249,7 +288,12 @@ fn main() -> Result<()> {
     let mut rng = DefaultGenerator::new(cfg.prng_seed.unwrap_or_else(|| cfg.timestamp.as_u64()));
 
     let (log_likelihood, params, freqs, final_tree) = match cfg.gap_handling {
-        Gap::TKF91 | Gap::TKF92 | Gap::TkfTransducer | Gap::Alifritz | Gap::NoRootPriorTkf => {
+        Gap::TKF91
+        | Gap::TKF92
+        | Gap::TkfTransducer
+        | Gap::Alifritz
+        | Gap::NoRootPriorTkf
+        | Gap::H20 => {
             let info = PhyloInfoBuilder::new(&cfg.seq_file)
                 .tree_file(Some(&cfg.input_tree))
                 .build_with_ancestors_w_rng(&mut rng)
@@ -318,13 +362,24 @@ fn main() -> Result<()> {
                         )
                     }
                 }
+                Gap::H20 => {
+                    if matches!(cfg.model, SubstModelId::NONE) {
+                        extract_h20_result!(tkf_transducer_indel_optimisation!(
+                            h20_model,
+                            &cfg,
+                            info.clone()
+                        ))
+                    } else {
+                        run_model_search!(extract_h20_result, h20_optimisation, &cfg, info.clone())
+                    }
+                }
                 _ => unreachable!(),
             }
         }
         Gap::PIP | Gap::Missing => {
             if matches!(cfg.model, SubstModelId::NONE) {
                 anyhow::bail!(
-                    "Model::NONE is only compatible with TKF91, TKF92 and the TKF92 transducers"
+                    "Model::NONE is only compatible with TKF91, TKF92 and the TKF92/H20 transducers"
                 );
             }
             let info = PhyloInfoBuilder::new(&cfg.seq_file)

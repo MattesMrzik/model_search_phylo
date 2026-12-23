@@ -30,6 +30,10 @@ pub enum GapHandling {
     /// zero root prior, zero edge parent prior).
     #[value(name = "no_root_prior_tkf", alias = "no-root-prior-tkf")]
     NoRootPriorTkf,
+    /// H20 (Holmes 2020) general geometric indel model as a per-edge pair
+    /// transducer (zero root prior, zero edge parent prior).
+    #[value(name = "h20")]
+    H20,
     Missing,
 }
 
